@@ -79,7 +79,6 @@ qubit-excitation form. Runs skipped so far because of their simulation time are 
 | `scripts/run_all.sh` | Runs everything and makes the figures |
 | `scripts/make_figures.py` | Builds `paper/figures/*.pdf`, `results/summary.csv`, `results/table_cost.tex` and other CSVs |
 | `tests/` | Correctness tests (41) |
-| `paper/` | REVTeX source, figures and compiled PDF |
 
 ## Reproduce
 
