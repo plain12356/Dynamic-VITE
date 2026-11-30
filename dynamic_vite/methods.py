@@ -6,7 +6,7 @@ and the same cost ledger, so differences come only from how the ansatz is built.
 """
 from __future__ import annotations
 from dataclasses import dataclass, field
-import time
+import json, os, time
 import numpy as np
 from scipy.optimize import minimize
 
@@ -103,7 +103,7 @@ def vite(Hps, Hmat, E0, psi0, schedule: list[Layer], *, dtau=0.05, n_steps=300,
          var_floor=1e-10, patience=1, noise: ShotNoise | None = None, gs=None,
          method_name=None, max_layers=None, var_stop=0.0, kappa=3.0,
          stall_tol=1e-4, stall_wait=3, backtrack=None, max_halvings=8,
-         lookahead=0, lookahead_every=1, n_boot=200, abs_cut=None, stop_rel=None) -> Run:
+         lookahead=0, lookahead_every=1, n_boot=200, abs_cut=None, stop_rel=None, window=5, drop_tol=None) -> Run:
     """abs_cut (mode 'avqite' only): grow when L2_min > abs_cut instead of rho > eps, as in the original
     AVQITE (absolute McLachlan cutoff L2_cut); operators are added one at a time until L2_min <= abs_cut.
 
@@ -117,6 +117,13 @@ def vite(Hps, Hmat, E0, psi0, schedule: list[Layer], *, dtau=0.05, n_steps=300,
                           falls below stall_tol, at least stall_wait steps after the last growth.
               'avqite'  : pool-based growth (Gomes et al. 2021): screen every pool operator and
                           append the one that minimises L^2, until rho <= eps.
+              'window'  : schedule-ordered growth with a look-ahead window: when rho > eps, the next
+                          `window` not-yet-used scheduled layers are screened and the one that minimises
+                          L^2 is appended; the others stay in the queue (no reuse).
+              'hybrid'  : grow along the schedule; if the scheduled layer appended at a growth event
+                          does not bring rho below eps at once, screen the whole schedule (reuse
+                          allowed, as in AVQITE) for the next layer. With drop_tol set, screen only if
+                          that layer lowered rho by less than the fraction drop_tol (a weak layer).
     lookahead = w (dynamic mode, with noise; 0 = off): every lookahead_every steps in which the
     variance-based test does not fire, the next w scheduled layers are tested as candidates. For any
     candidate c, rho_next(c) = 1 - R/R'(c) is a variance-free lower bound on rho (R' <= Var(H)). A
@@ -142,7 +149,9 @@ def vite(Hps, Hmat, E0, psi0, schedule: list[Layer], *, dtau=0.05, n_steps=300,
         layers = list(schedule[:max(initial_layers, 1)])
     else:
         layers = list(schedule[:initial_layers])
-    need_h2 = mode in ("dynamic", "avqite")
+    need_h2 = mode in ("dynamic", "avqite", "window", "hybrid")
+    queue = list(schedule[len(layers):])          # window mode: scheduled layers not yet used
+    run.screen_events = 0
     last_growth = 0
     thetas = np.zeros(len(layers))
     nxt = len(layers)
@@ -153,6 +162,29 @@ def vite(Hps, Hmat, E0, psi0, schedule: list[Layer], *, dtau=0.05, n_steps=300,
     run.n_halvings = 0
     run.lookahead_growths = 0
     run.rho_next = []
+
+    # Optional checkpointing (env DV_CKPT_DIR; noiseless runs without look-ahead only): the state at the end
+    # of a step is saved every DV_CKPT_EVERY seconds (default 300), and a run with the same inputs resumes
+    # from it. The update is deterministic, so a resumed run follows the same trajectory.
+    ckpt, k0, wall0, t_save = None, 0, 0.0, time.time()
+    if os.environ.get("DV_CKPT_DIR") and noise is None and not lookahead:
+        import hashlib, pickle
+        # E0 from a sparse eigensolver (random start vector) varies in its last digits between processes: round it
+        ident = json.dumps(["vite", method_name, mode, Hps.n, f"{float(E0):.9g}", [c.name for c in schedule],
+                            [c.name for c in pool] if pool is not None else None, dtau, n_steps, eps,
+                            initial_layers, var_floor, patience, max_layers, var_stop, kappa, stall_tol,
+                            stall_wait, backtrack, max_halvings, abs_cut, stop_rel, window, drop_tol,
+                            hashlib.sha1(np.ascontiguousarray(np.round(psi0, 10) + 0.0).tobytes()).hexdigest()], default=str)
+        os.makedirs(os.environ["DV_CKPT_DIR"], exist_ok=True)
+        ckpt = os.path.join(os.environ["DV_CKPT_DIR"], "vite_" + hashlib.sha1(ident.encode()).hexdigest() + ".pkl")
+        src = list(schedule) + (list(pool) if pool is not None else [])
+        ref = lambda c: next(i for i, x in enumerate(src) if x is c)
+        if os.path.exists(ckpt):
+            st = pickle.load(open(ckpt, "rb"))
+            layers = [src[i] for i in st["layers"]]
+            queue = [src[i] for i in st["queue"]]
+            (thetas, k0, tau, nxt, over, last_growth, run, led, wall0) = (
+                st["thetas"], st["k"], st["tau"], st["nxt"], st["over"], st["last_growth"], st["run"], st["led"], st["wall"])
 
     def estimates(snap):
         if noise is None:
@@ -167,7 +199,7 @@ def vite(Hps, Hmat, E0, psi0, schedule: list[Layer], *, dtau=0.05, n_steps=300,
         significant = noise is None or L2 > kappa * noise.sigma_var(noise.last_E)
         return rho, significant
 
-    for k in range(n_steps + 1):
+    for k in range(k0, n_steps + 1):
         snap = snapshot(layers, thetas, psi0, Hmat)
         led.vite_step(layers, with_h2=need_h2)
         M, V, var, reg = estimates(snap)
@@ -212,16 +244,41 @@ def vite(Hps, Hmat, E0, psi0, schedule: list[Layer], *, dtau=0.05, n_steps=300,
                     M, V, var, reg = estimates(snap)
                     rho, sig = rho_of(M, V, var, reg, snap.E)
             run.rho_next.append(rn)
+            grown_this_step = 0
+            weak = False
             while over >= patience and len(layers) < max_layers:
-                if mode == "dynamic":
+                if drop_tol is None:
+                    hyb_screen = grown_this_step > 0
+                else:
+                    hyb_screen = weak
+                use_screen = mode == "avqite" or (mode == "hybrid" and (hyb_screen or nxt >= len(schedule)))
+                rho_before = rho
+                if mode in ("dynamic", "hybrid") and not use_screen:
                     if nxt >= len(schedule):
                         break
                     cand = schedule[nxt]
                     nxt += 1
                     led.growth_column(layers, cand)
-                else:  # avqite: screen the whole pool
+                elif mode == "window":
+                    if not queue:
+                        break
                     best, bestL2 = None, np.inf
-                    for c in pool:
+                    for c in queue[:window]:
+                        with led.tagged("screen"):
+                            led.growth_column(layers, c)
+                        L2c = candidate_residual(snap, c)
+                        if L2c < bestL2 - 1e-12:
+                            best, bestL2 = c, L2c
+                    if best is None:
+                        break
+                    queue.remove(best)
+                    cand = best
+                else:  # avqite, or hybrid after a scheduled layer failed: screen the whole pool
+                    if mode == "hybrid":
+                        run.screen_events += 1
+                    pool_ = pool if pool is not None else schedule
+                    best, bestL2 = None, np.inf
+                    for c in pool_:
                         with led.tagged("screen"):
                             led.growth_column(layers, c)
                         L2c = candidate_residual(snap, c)
@@ -233,9 +290,12 @@ def vite(Hps, Hmat, E0, psi0, schedule: list[Layer], *, dtau=0.05, n_steps=300,
                 layers.append(cand)
                 thetas = np.append(thetas, 0.0)
                 run.events.append((k, tau, cand.name))
+                grown_this_step += 1
                 snap = snapshot(layers, thetas, psi0, Hmat)
                 M, V, var, reg = estimates(snap)
                 rho, sig = rho_of(M, V, var, reg, snap.E)
+                if drop_tol is not None:          # stays True once a weak scheduled layer was seen in this step
+                    weak = weak or (rho_before - rho < drop_tol * rho_before)
                 over = over + 1 if (((rho * var > abs_cut) if abs_cut else (rho > eps)) and sig) else 0
 
         run.tau.append(tau)
@@ -267,10 +327,17 @@ def vite(Hps, Hmat, E0, psi0, schedule: list[Layer], *, dtau=0.05, n_steps=300,
                 run.n_halvings += 1
         thetas = thetas + h * step
         tau += h
+        if ckpt and time.time() - t_save > float(os.environ.get("DV_CKPT_EVERY", 300)):
+            led.tag = None
+            pickle.dump(dict(layers=[ref(c) for c in layers], queue=[ref(c) for c in queue], thetas=thetas, k=k + 1,
+                             tau=tau, nxt=nxt, over=over, last_growth=last_growth, run=run, led=led,
+                             wall=wall0 + time.time() - t0), open(ckpt + ".tmp", "wb"))
+            os.replace(ckpt + ".tmp", ckpt)
+            t_save = time.time()
 
     run.layers = [l.name for l in layers]
     run.fidelity = _fid(snap.psi, gs)
-    run.wall = time.time() - t0
+    run.wall = wall0 + time.time() - t0
     run.by_kind = dict(led.by_kind)
     return run
 
@@ -326,7 +393,7 @@ def _lookahead_test(snap, layers, cand, M, V, reg, noise, eps, kappa, n_boot):
 # ----------------------------------------------------------------------------- ADAPT-VQE
 def adapt_vqe(Hps, Hmat, E0, psi0, pool: list[Layer], *, grad_tol=1e-3, max_ops=None,
               gs=None, gtol=1e-8, normalize=False, method_name="ADAPT-VQE", batch=None,
-              tie_round=None, stop_rel=None, adjoint=False, jitter=0.0, seed=None) -> Run:
+              tie_round=None, stop_rel=None, adjoint=False, jitter=0.0, seed=None, init_angles=None) -> Run:
     """ADAPT-VQE with the same shared-parameter pool: append argmax |dE/dtheta| at theta = 0,
     then re-optimise all parameters with BFGS to convergence; stop when max |grad| < grad_tol.
 
@@ -339,7 +406,10 @@ def adapt_vqe(Hps, Hmat, E0, psi0, pool: list[Layer], *, grad_tol=1e-3, max_ops=
 
     jitter, seed: if jitter > 0, each BFGS re-optimization starts from the current parameters plus
     seeded Gaussian noise of this size (radians). The number of BFGS evaluations to reach gtol is
-    sensitive to rounding-level differences; seeded jitter samples this sensitivity reproducibly."""
+    sensitive to rounding-level differences; seeded jitter samples this sensitivity reproducibly.
+
+    init_angles: optional {operator name: angle}; a newly appended operator starts the re-optimization
+    from this angle instead of 0 (e.g. its CCSD amplitude). Selection still uses gradients at 0."""
     from .pools import support
     t0 = time.time()
     led = Ledger(CostModel.for_hamiltonian(Hps))
@@ -348,6 +418,28 @@ def adapt_vqe(Hps, Hmat, E0, psi0, pool: list[Layer], *, grad_tol=1e-3, max_ops=
     thetas = np.zeros(0)
     max_ops = max_ops or 3 * Hps.n
     jit_rng = np.random.default_rng(seed)
+    it = 0
+    wall0 = 0.0
+    # Optional checkpointing (env DV_CKPT_DIR): the state after each re-optimization is saved, and a run
+    # with the same inputs resumes from it. BFGS is deterministic and the jitter RNG state is saved,
+    # so a resumed run follows the same trajectory as an uninterrupted one.
+    ckpt = None
+    if os.environ.get("DV_CKPT_DIR"):
+        import hashlib, pickle
+        # E0 from a sparse eigensolver (random start vector) varies in its last digits between processes: round it
+        ident = json.dumps([method_name, Hps.n, f"{float(E0):.9g}", [c.name for c in pool], grad_tol, max_ops, gtol,
+                            normalize, batch, tie_round, stop_rel, adjoint, jitter, seed,
+                            sorted((init_angles or {}).items()),
+                            hashlib.sha1(np.ascontiguousarray(np.round(psi0, 10) + 0.0).tobytes()).hexdigest()], default=str)
+        os.makedirs(os.environ["DV_CKPT_DIR"], exist_ok=True)
+        ckpt = os.path.join(os.environ["DV_CKPT_DIR"], hashlib.sha1(ident.encode()).hexdigest() + ".pkl")
+        print(f"checkpoint {os.path.basename(ckpt)} ({method_name})", flush=True)
+        if os.path.exists(ckpt):
+            st = pickle.load(open(ckpt, "rb"))
+            byname = {c.name: c for c in pool}
+            layers = [byname[nm] for nm in st["layers"]]
+            thetas, it, run, led, wall0 = st["thetas"], st["it"], st["run"], st["led"], st["wall"]
+            jit_rng.bit_generator.state = st["rng"]
 
     def f_and_g(th):
         if adjoint:      # O(L) backward pass; same gradient as the tangent vectors (to rounding)
@@ -371,7 +463,6 @@ def adapt_vqe(Hps, Hmat, E0, psi0, pool: list[Layer], *, grad_tol=1e-3, max_ops=
                 led.V_entry(layers, l)
         return E, g
 
-    it = 0
     while True:
         snap = snapshot(layers, thetas, psi0, Hmat)
         grads = []
@@ -413,14 +504,19 @@ def adapt_vqe(Hps, Hmat, E0, psi0, pool: list[Layer], *, grad_tol=1e-3, max_ops=
         for best in chosen:
             layers.append(best)
             run.events.append((it, it, best.name))
-            thetas = np.append(thetas, 0.0)
+            thetas = np.append(thetas, (init_angles or {}).get(best.name, 0.0))
         x0 = thetas + (jit_rng.normal(scale=jitter, size=thetas.size) if jitter > 0 else 0.0)
         res = minimize(f_and_g, x0, jac=True, method="BFGS", options=dict(gtol=gtol, maxiter=2000))
         thetas = res.x
         it += 1
+        if ckpt:
+            led.tag = None
+            pickle.dump(dict(layers=[l.name for l in layers], thetas=thetas, it=it, run=run, led=led,
+                             wall=wall0 + time.time() - t0, rng=jit_rng.bit_generator.state), open(ckpt + ".tmp", "wb"))
+            os.replace(ckpt + ".tmp", ckpt)
     run.layers = [l.name for l in layers]
     run.fidelity = _fid(snap.psi, gs)
-    run.wall = time.time() - t0
+    run.wall = wall0 + time.time() - t0
     run.by_kind = dict(led.by_kind)
     return run
 
