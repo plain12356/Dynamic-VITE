@@ -1,0 +1,7 @@
+numpy>=2.0
+scipy>=1.13
+matplotlib>=3.8
+qiskit>=1.0  # tests only (cross-checks)
+pytest>=8
+pyscf>=2.5
+openfermion>=1.6

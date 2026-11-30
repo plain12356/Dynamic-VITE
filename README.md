@@ -1,7 +1,7 @@
 # Dynamic VITE: pool-free, residual-triggered ansatz growth
 
 Code for *Pool-free, residual-triggered ansatz growth for variational imaginary-time evolution: when a fixed
-operator order beats adaptive screening* (Y.-H. Chen and R. Wong).
+operator order matches adaptive screening* (Y.-H. Chen and R. Wong), version 4.
 
 Variational imaginary-time evolution (VITE) follows the McLachlan equation of motion
 `M θ̇ = V` for a shared-parameter circuit. The circuit grows along a **fixed schedule** of layers. The
@@ -15,8 +15,29 @@ The schedule is built before the run from nested commutators of the Hamiltonian
 exactly to the free-fermion ladder `G_r`.
 
 Models: 1D — critical transverse-field Ising ring (N = 6-16), non-integrable mixed-field Ising ring
-(N = 8-12); 2D — transverse-field and mixed-field (h_z = 0.5) Ising models on 3x3 and 3x4 tori; fermionic — open Fermi-Hubbard chain
-(L = 4, 6; Jordan-Wigner) and the H4 molecule (STO-3G, 1.5 and 2.0 Å; PySCF + OpenFermion).
+(N = 8-16); 2D — transverse-field and mixed-field (h_z = 0.5) Ising models on 3x3 and 3x4 tori; fermionic — open Fermi-Hubbard chain
+(L = 4, 6; Jordan-Wigner) and the molecules H4, LiH and H6 (STO-3G; PySCF + OpenFermion).
+
+**Starting states (version 4).** Every method is run from several classically computed starts and reported
+from the one with which it is cheapest (`dynamic_vite/starts.py`). Each start comes with a parent `H0`
+whose ground state it is, and the schedule is built from that parent:
+
+* Ising models: `|->^N` (parent `|hx| sum X`) and the tilted product state of lowest energy, system suffix
+  `@tilt` (parent `-|hx| sum (b_x X + b_z Z)`).
+* Hubbard chains: Néel (staggered field), `@rhf` (restricted Hartree-Fock; parent = hopping term) and `@uhf`
+  (unrestricted Hartree-Fock; parent = UHF mean-field Hamiltonian).
+* Molecules: Hartree-Fock (Fock operator), with the first commutator level ordered by CCSD amplitudes
+  (system suffix `_ccsd`, the default for molecules since version 4.3). The adaptive baselines may use the same
+  information: the CCSD-ordered schedule as pool, and UCCSD-pool operators started from their CCSD amplitudes
+  (`init: ccsd`, `classical_order.ccsd_init_angles`).
+
+`scripts/run_starts.py` runs all methods from the new starts, `scripts/collect_v4.py` gathers every run
+(old and new starts) and picks each method's best start, and `scripts/make_v4_tables.py`,
+`scripts/make_v4_figures.py` and `scripts/make_v4_starts_table.py` produce the tables and figures of the main
+text and the Supplemental Material (`paper/main.tex`, `paper/supplement.tex`, assembled by `paper/build_v4.py`).
+The Hubbard stronger baselines use the generalized singles-and-doubles pool `pools.gsd_pool` and its
+qubit-excitation form. Runs skipped so far because of their simulation time are collected in
+`scripts/run_tomorrow.sh`; their results are picked up automatically by `scripts/collect_v4.py`.
 
 ## Layout
 
@@ -40,6 +61,12 @@ Models: 1D — critical transverse-field Ising ring (N = 6-16), non-integrable m
 | `scripts/run_breakdown.py` | Re-runs selected comparisons with per-step cost history, writes `results/breakdown.json` |
 | `scripts/run_strong_baselines.py` | Stronger baselines on the five advantage systems: ADAPT-VQE, TETRIS-ADAPT-VQE and AVQITE with single-Pauli-string (qubit) and qubit-excitation (QEB) pools, AVQITE with absolute cutoffs (`--abs`) |
 | `scripts/summarize_strong.py`, `scripts/check_strong_claims.py` | Table of the stronger baselines and the numbers quoted in the paper |
+| `scripts/run_warmstart.py` | Warm-started adaptive methods (from the optimized product state) and dynamic VITE without the first scheduled layer (`results/warmstart_*.json`) |
+| `scripts/summarize_warmstart.py` | Table of the warm-start comparison and the ablation (`paper/table_warmstart.tex`) |
+| `scripts/run_molecules.py`, `scripts/run_molecules_seeds.py` | Molecules (H4, LiH at 1.6 and 3.0 A, H6) with the default and the CCSD-ordered schedule, against AVQITE, ADAPT-VQE, UCCSD, QEB and TETRIS baselines (`results/molecules.json`) |
+| `scripts/summarize_molecules.py` | Table of the molecular comparison (`paper/table_molecules.tex`) |
+| `dynamic_vite/classical_order.py` | CCSD and orbital-entropy orders of the molecular first-level classes (system names `<mol>_ccsd`, `<mol>_ent`; `<mol>_mp2` for the second-order estimate) |
+| `scripts/run_hybrid.py`, `scripts/summarize_hybrid.py` | Hybrid growth tests (`results/hybrid*.json`, `paper/table_hybrid.tex`) |
 | `scripts/run_scaling.py`, `scripts/make_scaling_figure.py` | Size scaling on the mixed-field ring (N = 8-16) against the stronger baselines (`fig_scaling.pdf`) |
 | `scripts/symmetry_cost.py` | Symmetry-reduced cost of dynamic VITE (one circuit per dihedral orbit of M and V entries), replayed from the recorded runs and checked against their unreduced totals |
 | `scripts/run_adapt_ensembles.py`, `scripts/ensembles.py` | Seeded ensembles of ADAPT-type runs (rounding-level perturbations of the BFGS start); tables use medians, figures the median run (`table_ensembles.tex`) |
@@ -52,6 +79,7 @@ Models: 1D — critical transverse-field Ising ring (N = 6-16), non-integrable m
 | `scripts/run_all.sh` | Runs everything and makes the figures |
 | `scripts/make_figures.py` | Builds `paper/figures/*.pdf`, `results/summary.csv`, `results/table_cost.tex` and other CSVs |
 | `tests/` | Correctness tests (41) |
+| `paper/` | REVTeX source, figures and compiled PDF |
 
 ## Reproduce
 
@@ -64,11 +92,11 @@ pip install -r requirements.txt
 python -m pytest -q tests                                   # ~10 s
 bash scripts/run_all.sh                                     # ~10-12 h on 2 cores
 python scripts/make_figures.py
-cd paper && latexmk -pdf main.tex                           # needs REVTeX 4.2
+cd paper && python build_v4.py && pdflatex supplement && pdflatex main && pdflatex supplement && pdflatex main   # REVTeX 4.2
 ```
 
-For the six-site Hubbard chain, ADAPT-VQE is capped at 40 operators (`results/models_hubbard_6_adapt40.json`);
-an uncapped run did not finish within two hours.
+For the six-site Hubbard chain, ADAPT-VQE runs with 80 operators from the RHF and UHF starts (adjoint
+gradients); the 40-operator runs of version 3 (`results/models_hubbard_6_adapt40.json`) are kept.
 
 The shot-noise code (Gaussian noise model, variance-free look-ahead test, noisy ADAPT-VQE with Adam
 or SPSA; `scripts/run_noise_compare.py`, `scripts/tune_noisy_adapt.py`) is kept in the repository but is
@@ -92,6 +120,8 @@ and `eps static avqite adapt adaptnorm hz` (mixed field).
 - The variance-free bound `ρ_next = 1 − R/R′ ≤ ρ` holds for every candidate, `R′ − R = g²/s`
   (Schur complement), and the look-ahead leaves noiseless runs unchanged.
 - Layer CNOT counts match Qiskit transpilation.
+- Every starting state of version 4 is the ground state of its parent; the tilted state is the global
+  minimum over the Bloch angle; the GSD and QEB Hubbard pools conserve the spin-up and spin-down numbers.
 
 ## Main parameters
 
