@@ -1,7 +1,7 @@
 # Dynamic VITE: pool-free, residual-triggered ansatz growth
 
 Code for *Pool-free, residual-triggered ansatz growth for variational imaginary-time evolution: when a fixed
-operator order beats adaptive screening* (Y.-H. Chen and R. Wong), version 4.
+operator order beats adaptive screening* (Y.-H. Chen and R. Wong).
 
 Variational imaginary-time evolution (VITE) follows the McLachlan equation of motion
 `M θ̇ = V` for a shared-parameter circuit. The circuit grows along a **fixed schedule** of layers. The
