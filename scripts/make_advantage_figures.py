@@ -93,7 +93,7 @@ def fig_hzscan():
     Q = load_scan_strong()
     hzs = [h for h in HZ if h in S and all(k in S[h] for k in ("dynamic", "avqite", "adapt"))]
     rows = []
-    fig, axs = plt.subplots(1, 2, figsize=(3.4, 1.85), gridspec_kw=dict(wspace=0.42))
+    fig, axs = plt.subplots(1, 2, figsize=(3.4, 1.75), gridspec_kw=dict(wspace=0.42))
     series = [("avqite", None, "AVQITE (schedule pool)", COL["avqite"], "-", "o"),
               ("adapt", None, "ADAPT-VQE (schedule pool)", COL["adapt"], "-", "o"),
               (None, "tetris", "TETRIS-ADAPT-VQE (qubit pool)", "#009E73", "-", "s"),
@@ -114,7 +114,7 @@ def fig_hzscan():
         ax.axhline(1, color="#0072B2", lw=1.2)
         ax.set_yscale("log")
         ax.set_xlabel("$h_z$")
-        ax.set_title(f"target $10^{{{int(np.log10(tol))}}}$", fontsize=7.5, pad=3)
+        ax.set_title(f"({'ab'[tol < 1e-5]}) target $10^{{{int(np.log10(tol))}}}$", fontsize=7.5, pad=3)
         ax.grid(alpha=0.25, lw=0.4, which="major")
         ax._missing = missing
     axs[0].set_ylabel("circuits / dynamic VITE")
@@ -128,7 +128,7 @@ def fig_hzscan():
     h, l = axs[0].get_legend_handles_labels()
     h.append(plt.Line2D([], [], color="#0072B2", lw=1.2)); l.append("dynamic VITE (reference, = 1)")
     h.append(plt.Line2D([], [], color="0.4", marker="^", mfc="white", ls="none", ms=3.4)); l.append("not reached (150 operators)")
-    fig.legend(h, l, frameon=False, ncol=2, loc="lower center", bbox_to_anchor=(0.5, 0.98), fontsize=5.8)
+    fig.legend(h, l, frameon=False, ncol=2, loc="lower center", bbox_to_anchor=(0.5, 0.97), fontsize=5.8)
     fig.savefig(os.path.join(FIG, "fig_hzscan.pdf"))
     plt.close(fig)
     for h in hzs:

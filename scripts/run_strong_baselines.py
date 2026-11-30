@@ -16,7 +16,7 @@ from multiprocessing import Pool
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 from dynamic_vite.methods import vite, adapt_vqe
-from dynamic_vite.pools import qubit_pool_spin, qeb_pool
+from dynamic_vite.pools import qubit_pool_spin, qeb_pool, gsd_pool
 
 RES = os.path.join(os.path.dirname(__file__), "..", "results")
 MAX_OPS = 150          # cap on operators (ADAPT) or layers (AVQITE) for single-string pools
@@ -26,14 +26,23 @@ STOP_REL = 1e-7        # stop once the relative error is below 1e-7 (all targets
 
 def load(name):
     """-> H, Hm, E0, psi0, gs, pools dict, (dtau, steps)."""
-    if name.startswith("mfim_"):                 # 1D mixed-field ring, 'mfim_<N>'
+    if name.startswith("mfim_"):                 # 1D mixed-field ring, 'mfim_<N>' or 'mfim_<N>@tilt'
         import run_mfim
-        H, Hm, E0, gs, psi0, sched, _ = run_mfim.system(int(name.split("_")[1]))
+        base, _, start = name.partition("@")
+        H, Hm, E0, gs, psi0, sched, _ = run_mfim.system(int(base.split("_")[1]), start=start or "minus")
         return H, Hm, E0, psi0, gs, {"qubit": qubit_pool_spin(H)}, (run_mfim.DTAU, int(round(run_mfim.TAU_MAX / run_mfim.DTAU)))
+    if name.startswith("tfim1d_"):               # critical transverse-field Ising ring, 'tfim1d_<N>', start |->^N
+        import run_benchmarks as RB
+        H, Hm, E0, gs, psi0 = RB.system(int(name.split("_")[1]))
+        return H, Hm, E0, psi0, gs, {"qubit": qubit_pool_spin(H)}, (RB.DTAU, int(round(RB.TAU_MAX / RB.DTAU)))
     import run_models
     from dynamic_vite.systems import get_system
     S, Hm, sched, _, _, ucc = get_system(name)
-    pools = {"qubit": qubit_pool_spin(S.H)} if ucc is None else {"qeb": qeb_pool(ucc, S.H.n), "uccsd": ucc}
+    if name.startswith("hubbard"):              # generalized singles and doubles, and their qubit excitations
+        gsd = gsd_pool(S.extra["L"])
+        pools = {"gsd": gsd, "qeb": qeb_pool(gsd, S.H.n)}
+    else:
+        pools = {"qubit": qubit_pool_spin(S.H)} if ucc is None else {"qeb": qeb_pool(ucc, S.H.n), "uccsd": ucc}
     return S.H, Hm, S.E0, S.psi0, S.gs, pools, run_models.SETTINGS[name.split("_")[0]]
 
 
@@ -42,13 +51,17 @@ CUTS = {"h4": (1e-3, 5e-4, 1e-4), "spin": (1e-1, 1e-2, 1e-3)}    # absolute L2 c
 
 def specs_abs(name):
     """AVQITE with the original absolute cutoff L2_min > L2_cut, scanned over CUTS."""
-    if name.startswith("h4"):
+    if name.startswith(("h4", "lih", "h6")):
         return [(name, "avqite", {"pool": "qeb", "abs_cut": c}) for c in CUTS["h4"]]
     return [(name, "avqite", {"pool": "qubit", "abs_cut": c}) for c in CUTS["spin"]]
 
 
 def specs_for(name):
-    if name.startswith("h4"):
+    if name.startswith("hubbard"):
+        return [(name, "adapt", {"pool": "gsd"}), (name, "adapt", {"pool": "gsd", "batch": "tetris"}),
+                (name, "adapt", {"pool": "qeb"}), (name, "adapt", {"pool": "qeb", "batch": "tetris"}),
+                (name, "avqite", {"pool": "qeb"})]
+    if name.startswith(("h4", "lih", "h6")):
         return [(name, "adapt", {"pool": "qeb"}), (name, "adapt", {"pool": "qeb", "batch": "tetris"}),
                 (name, "adapt", {"pool": "uccsd", "batch": "tetris"}), (name, "avqite", {"pool": "qeb"})]
     return [(name, "adapt", {"pool": "qubit"}), (name, "adapt", {"pool": "qubit", "batch": "tetris"}),
@@ -61,9 +74,15 @@ def task(spec):
     pool = pools[p["pool"]]
     if kind == "adapt":
         lab = ("TETRIS-" if p.get("batch") else "") + f"ADAPT-VQE ({p['pool']} pool)"
+        init = None
+        if p.get("init") == "ccsd":           # TETRIS with the UCCSD pool, new operators from their CCSD amplitude
+            from dynamic_vite.classical_order import ccsd_init_angles
+            from dynamic_vite.systems import get_system, geometry
+            init = ccsd_init_angles(get_system(name)[0], pool, geometry(name))
+            lab += ", CCSD start"
         r = adapt_vqe(H, Hm, E0, psi0, pool, gs=gs, grad_tol=1e-5, max_ops=MAX_OPS, batch=p.get("batch"),
                       tie_round=1e-8, stop_rel=STOP_REL, adjoint=True, method_name=lab,
-                      jitter=p.get("jitter", 0.0), seed=p.get("seed"))
+                      jitter=p.get("jitter", 0.0), seed=p.get("seed"), init_angles=init)
     else:
         r = vite(H, Hm, E0, psi0, pool, mode="avqite", pool=pool, eps=0.9, max_layers=MAX_OPS, dtau=dt,
                  n_steps=2 * steps, gs=gs, var_stop=VAR_STOP,      # twice the VITE step budget: only helps AVQITE

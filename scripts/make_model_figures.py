@@ -213,10 +213,11 @@ def table(S):
                         f"{'--' if mL is None else mL} & {sci(c)} & {fmt(ra)} & {fmt(rd)} & "
                         f"{fmt(ru) if d['ucc'] else ''} & {fmt(bs / c)} & {fmt(r01)} \\\\")
         rows.append("\\hline\\hline" if k == "h4_2.0" else "\\hline")
-    hdr = ["\\begin{tabular}{lcccccccccc}", "\\hline\\hline",
-           "System & $N_q$ & target & $L_{\\rm dyn}$ & $L_{\\min}$ & circuits (dyn.) & AVQITE & ADAPT & UCCSD & static$^\\ast$ & $\\epsilon{=}0.1$ \\\\",
+    hdr = ["\\begin{tabular}{lcccccccccc}",
+           " & & & \\multicolumn{2}{c}{layers} & dyn.\\ VITE & \\multicolumn{5}{c}{circuits / dynamic VITE} \\\\",
+           "System & $N_q$ & target & $L_{\\rm dyn}$ & $L_{\\min}$ & circuits & AVQITE & ADAPT & UCCSD & static$^\\ast$ & $\\epsilon{=}0.1$ \\\\",
            "\\hline"]
-    open(os.path.join(RES, "table_summary.tex"), "w").write("\n".join(hdr + rows[:-1] + ["\\hline\\hline", "\\end{tabular}"]) + "\n")
+    open(os.path.join(RES, "table_summary.tex"), "w").write("\n".join(hdr + rows[:-1] + ["\\end{tabular}"]) + "\n")
     with open(os.path.join(RES, "summary_models.csv"), "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["system", "tol", "dyn_circuits", "dyn_layers", "best_static_circuits", "best_static_L",

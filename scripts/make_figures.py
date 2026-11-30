@@ -72,17 +72,22 @@ def fig_dynamics(main, light):
         tl = np.array(rl["tau"]); zoom = tl <= 4.0
         rho = np.array(rl.get("rho_pre", rl["rho"]))
         ax[1].semilogy(tl[zoom], np.maximum(rho[zoom], 1e-16), color=col[n], lw=1.0, label=f"$N={n}$")
-    for n in sizes:
+    # Open markers of different shape and decreasing size, so that coinciding points stay visible.
+    marks = ["o", "s", "D", "^", "v", "x"]
+    sizes_ms = np.linspace(7.5, 3.0, len(sizes))
+    for i, n in enumerate(sizes):
         r = next(x for x in light if x["n"] == n)
         ev = [e for e in r["events"] if e[2].startswith("G") and e[2][1:].isdigit()]
-        ax[2].plot([int(e[2][1:]) for e in ev], [e[1] for e in ev], marker="o", ms=3, lw=0.8, color=col[n],
-                   label=f"$N={n}$")
+        xs, ys = [int(e[2][1:]) for e in ev], [e[1] for e in ev]
+        ax[2].plot(xs, ys, ls="-", lw=0.6, color=col[n], alpha=0.6, zorder=1)
+        ax[2].plot(xs, ys, ls="none", marker=marks[i % len(marks)], ms=sizes_ms[i], mfc="none",
+                   mec=col[n], mew=0.9, zorder=2 + i, label=f"$N={n}$")
     ax[1].axhline(EPS_TFIM, color="k", ls="--", lw=0.7)
-    ax[1].text(3.0, EPS_TFIM * 1.25, rf"$\epsilon={EPS_TFIM}$", fontsize=7)
+    ax[1].text(3.98, EPS_TFIM * 1.35, rf"$\epsilon={EPS_TFIM}$", fontsize=7, ha="right")
     ax[0].set_ylabel(r"$(E-E_0)/|E_0|$"); ax[0].set_xlabel(r"imaginary time $\tau$")
     ax[0].legend(loc="upper right", frameon=False)
     ax[1].set_ylabel(r"$\rho$ tested by trigger"); ax[1].set_xlabel(r"$\tau$ (growth window)")
-    ax[1].set_ylim(1e-6, 2.5); ax[1].set_xlim(0, 4.0)
+    ax[1].set_ylim(1e-6, 4.0); ax[1].set_xlim(0, 4.0)
     ax[2].set_xlabel(r"range $r$ of appended generator $G_r$")
     ax[2].set_ylabel(r"growth time $\tau_r$")
     ax[2].legend(frameon=False, ncol=2, loc="upper left", handlelength=1.2)

@@ -103,7 +103,7 @@ def main():
         w.writerow(["system", "method", "seeds"] + [f"{s}_{t:g}" for t in TOLS for s in ("median", "min", "max")])
         w.writerows(rows)
     fmt = lambda x: "--" if not np.isfinite(x) else (f"{x:.2f}" if x < 10 else f"{x:.0f}")
-    tex += ["\\begin{tabular}{llcccc}", "\\hline\\hline",
+    tex += ["\\begin{tabular}{llcccc}",
             "System & Method & seeds & $10^{-3}$ & $10^{-4}$ & $10^{-6}$ \\\\", "\\hline"]
     prev = None
     for r in rows:
@@ -114,7 +114,7 @@ def main():
                  for i in range(3)]
         tex.append(f"{lab} & {r[1]} & {r[2]} & " + " & ".join(cells) + " \\\\")
         prev = r[0]
-    tex += ["\\hline\\hline", "\\end{tabular}"]
+    tex += ["\\end{tabular}"]
     open(os.path.join(RES, "table_ensembles.tex"), "w").write("\n".join(tex) + "\n")
     for r in rows:
         print(f"{r[0]} {r[1]:22s} n={r[2]} " + "  ".join(f"{t:g}: {fmt(r[3+3*i])} [{fmt(r[4+3*i])},{fmt(r[5+3*i])}]"

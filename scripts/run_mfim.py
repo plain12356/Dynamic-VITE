@@ -39,14 +39,19 @@ VAR_STOP = 1e-12
 OUT = os.path.join(os.path.dirname(__file__), "..", "results")
 
 
-def system(n, hx=HX, hz=HZ):
+def system(n, hx=HX, hz=HZ, start="minus"):
+    """start = 'minus' (|->^N, parent hx sum X) or 'tilt' (best product state, rotated parent)."""
     H = mfim(n, J, hx, hz)
     Hm = H.to_sparse().tocsr()
     w, v = sla.eigsh(Hm, k=1, which="SA", tol=1e-12) if Hm.shape[0] > 64 else np.linalg.eigh(Hm.toarray())
     gs = v[:, 0]
-    sched, entries = commutator_schedule(H, field_parent(n, hx), max_layers=SCHED_LEN, max_levels=8,
-                                         return_entries=True)
-    return H, Hm, float(w[0]), gs, minus_state(n), sched, entries
+    if start == "tilt":
+        from dynamic_vite.starts import tilt_start
+        psi0, H0, _, _ = tilt_start(H, hx)
+    else:
+        psi0, H0 = minus_state(n), field_parent(n, hx)
+    sched, entries = commutator_schedule(H, H0, max_layers=SCHED_LEN, max_levels=8, return_entries=True)
+    return H, Hm, float(w[0]), gs, psi0, sched, entries
 
 
 def to_dict(r, entries=None):
@@ -59,7 +64,7 @@ def to_dict(r, entries=None):
 
 def task(spec):
     kind, n, p = spec
-    H, Hm, E0, gs, psi0, sched, entries = system(n, p.get("hx", HX), p.get("hz", HZ))
+    H, Hm, E0, gs, psi0, sched, entries = system(n, p.get("hx", HX), p.get("hz", HZ), p.get("start", "minus"))
     steps = int(round(p.get("tau_max", TAU_MAX) / DTAU))
     common = dict(dtau=DTAU, n_steps=steps, gs=gs, var_stop=VAR_STOP)
     if kind == "dynamic":

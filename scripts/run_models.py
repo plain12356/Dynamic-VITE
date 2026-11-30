@@ -19,7 +19,7 @@ from dynamic_vite.systems import get_system, SCHED_LEN
 from dynamic_vite.methods import vite, adapt_vqe
 
 # integration settings per system class: (dtau, n_steps)
-SETTINGS = {"tfim2d": (0.1, 150), "mfim2d": (0.1, 150), "hubbard": (0.1, 300), "h4": (0.5, 200)}
+SETTINGS = {"tfim2d": (0.1, 150), "mfim2d": (0.1, 150), "hubbard": (0.1, 300), "h4": (0.5, 200), "lih": (0.5, 200), "h6": (0.5, 200)}
 STATIC = {"tfim2d_3x3": (1, 2, 3, 4, 6, 8, 10, 12, 15, 20, 30, 40),
           "tfim2d_3x4": (2, 4, 6, 8, 10, 12, 15, 20, 25, 30, 40),
           "mfim2d_3x3": (1, 2, 3, 4, 6, 8, 10, 12, 15, 20, 30, 40),
@@ -27,7 +27,8 @@ STATIC = {"tfim2d_3x3": (1, 2, 3, 4, 6, 8, 10, 12, 15, 20, 30, 40),
           "hubbard_4": (2, 4, 6, 8, 10, 12, 15, 18, 20, 22, 25, 30, 40),
           "hubbard_6": (5, 10, 20, 30, 40, 50, 60, 70, 80),
           "h4_1.5": (2, 4, 6, 8, 10, 12, 15, 18, 20, 25, 30, 40),
-          "h4_2.0": (2, 4, 6, 8, 10, 12, 15, 18, 20, 25, 30, 40)}
+          "h4_2.0": (2, 4, 6, 8, 10, 12, 15, 18, 20, 25, 30, 40),
+          "lih_3.0": (10, 20, 25, 30, 35, 40, 45, 50, 60, 80)}
 VAR_STOP = 1e-12
 OUT = os.path.join(os.path.dirname(__file__), "..", "results")
 
@@ -59,9 +60,15 @@ def task(spec):
                  method_name="AVQITE", **common)
     elif kind == "adapt":
         pool = pool_ucc if p.get("pool") == "uccsd" else sched
+        init = None
+        if p.get("init") == "ccsd":           # new operators start from their CCSD amplitude (UCCSD pool)
+            from dynamic_vite.classical_order import ccsd_init_angles
+            from dynamic_vite.systems import geometry
+            init = ccsd_init_angles(S, pool, geometry(name))
         r = adapt_vqe(S.H, Hm, S.E0, S.psi0, pool, gs=S.gs, grad_tol=1e-5, max_ops=p.get("max_ops", len(sched)),
-                      jitter=p.get("jitter", 0.0), seed=p.get("seed"),
-                      method_name="ADAPT-VQE (UCCSD pool)" if p.get("pool") == "uccsd" else "ADAPT-VQE")
+                      jitter=p.get("jitter", 0.0), seed=p.get("seed"), init_angles=init,
+                      adjoint=name.startswith(("lih", "h6", "hubbard_6")),   # O(L) gradients for the deep 12-qubit runs; same circuits counted
+                      method_name=("ADAPT-VQE (UCCSD pool" + (", CCSD start)" if init else ")")) if p.get("pool") == "uccsd" else "ADAPT-VQE")
     else:
         raise ValueError(kind)
     d = summarise(r, kind, p, S, entries if kind == "dynamic" else None)
@@ -75,7 +82,7 @@ def specs_for(name):
           (name, "adapt", {})]
     if "_hz" in name:                                   # field scan: no static scan, eps = 0.9 only
         return [(name, "dynamic", {"eps": 0.9}), (name, "avqite", {}), (name, "adapt", {})]
-    if name.startswith("h4"):
+    if name.startswith(("h4", "lih")):
         sp.append((name, "adapt", {"pool": "uccsd", "max_ops": 40}))
     sp += [(name, "static", {"L": L}) for L in STATIC[name] if L <= SCHED_LEN.get(name, 40)]
     return sp
