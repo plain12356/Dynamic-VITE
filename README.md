@@ -1,7 +1,7 @@
 # Dynamic VITE
 
 Code for *Pool-free, residual-triggered ansatz growth for variational imaginary-time evolution: when a fixed
-operator order matches adaptive screening* (Y.-H. Chen and R. Wong), version 4.
+operator order beats adaptive screening* (Y.-H. Chen and R. Wong).
 
 The circuit follows a fixed schedule of layers built from nested commutators of the Hamiltonian
 with a parent operator of the starting state. It appends the next layer when the relative
