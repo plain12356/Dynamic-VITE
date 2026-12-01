@@ -14,27 +14,8 @@ method from its lowest-cost candidate start. The Ising models use the uniform `|
 tilted product state. The Hubbard chains use Néel, RHF, or UHF states. The molecular experiments
 start from Hartree–Fock and compare the default and CCSD-ordered schedules.
 
-## Set up the code archive
 
-Use Python 3.12 and Bash. From the folder containing `dynamic-vite-paper-code.zip`, run:
-
-```bash
-mkdir -p paper-code
-unzip dynamic-vite-paper-code.zip -d paper-code
-cd paper-code
-
-python3 -m venv .venv
-source .venv/bin/activate
-python3 -m pip install 'numpy>=2.0' 'scipy>=1.13' 'matplotlib>=3.8'
-```
-
-For the full workflow, also install the packages used by the Hubbard starting-state and molecular code:
-
-```bash
-python3 -m pip install 'pyscf>=2.5' 'openfermion>=1.6'
-```
-
-Run the commands below from the extracted `paper-code` folder with the environment active.
+Run the commands below from the extracted code folder with the environment active.
 The ZIP contains Python and Bash source under `dynamic_vite/` and `scripts/`. The setup instructions are included as `README.md` at the top level of the archive.
 
 ## Run a small benchmark
